@@ -1,0 +1,51 @@
+#!/usr/bin/env bash
+# assh — agent-safe ssh. It can never hang on an interactive prompt.
+#
+#   assh <host> '<command>'                 e.g.  assh web1 'hostname; uptime'
+#   ASSH_TIMEOUT=120 assh <host> '<task>'   longer jobs
+#
+# Why: plain `ssh` in an unattended shell (CI, cron, an AI coding agent) can block forever
+# on a host-key question, a password prompt, or an interactive shell nobody will ever type
+# into. The caller hangs, retries, and burns time and money.
+#
+# What it forces:
+#   - a hard wall-clock limit (timeout + --kill-after, so an ignored SIGTERM still dies)
+#   - no TTY, no stdin, BatchMode (no password/passphrase prompts)
+#   - trust-on-first-use host keys (accept-new: new hosts are added, CHANGED keys still fail)
+#   - fast dead-peer detection (keepalive every 5 s, give up after 2 misses)
+#   - a command is required: no accidental interactive shell
+#
+# ControlMaster: we deliberately inherit multiplexing from ~/.ssh/config instead of
+# forcing ControlMaster=no. Forcing it off means a fresh TCP+auth handshake per call,
+# which is exactly what gets a busy automation host banned by fail2ban/CrowdSec.
+# The catch with multiplexing is a DEAD master socket: every call then hangs on it.
+# So before connecting we ask the master if it is alive (`ssh -O check`) and tear it
+# down if not; the next ssh simply creates a fresh one.
+set -u
+
+TIMEOUT="${ASSH_TIMEOUT:-30}"
+
+if [ "$#" -lt 2 ] || [ "${1:-}" = "-h" ] || [ "${1:-}" = "--help" ]; then
+  echo "usage: assh <host> '<command>'   (ASSH_TIMEOUT=<seconds>, default 30)" >&2
+  exit 64
+fi
+
+HOST="$1"
+case "$HOST" in
+  -*) echo "assh: put the host first, then the command (got option '$HOST')" >&2; exit 64 ;;
+esac
+
+# Reset a dead ControlMaster so we never hang on a stale socket.
+if ! timeout --kill-after=2 4 ssh -O check "$HOST" 2>/dev/null; then
+  timeout --kill-after=2 3 ssh -O exit "$HOST" 2>/dev/null || true
+fi
+
+exec timeout --kill-after=5 "$TIMEOUT" ssh \
+  -n -T \
+  -o BatchMode=yes \
+  -o StrictHostKeyChecking=accept-new \
+  -o ConnectTimeout=10 \
+  -o ServerAliveInterval=5 \
+  -o ServerAliveCountMax=2 \
+  -o RequestTTY=no \
+  "$@"
