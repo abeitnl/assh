@@ -1,5 +1,7 @@
 # assh — ssh that can't hang
 
+[![test](https://github.com/abeitnl/assh/actions/workflows/test.yml/badge.svg)](https://github.com/abeitnl/assh/actions/workflows/test.yml) ![license: MIT](https://img.shields.io/badge/license-MIT-blue)
+
 A 40-line wrapper around `ssh` for **unattended callers**: cron jobs, CI, deploy scripts and
 AI coding agents. It guarantees a remote command either finishes or fails within a deadline.
 It never sits waiting on a prompt that nobody will answer.
